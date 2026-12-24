@@ -1,10 +1,11 @@
 // ===== HIER ANPASSEN =====
 // 1) Firebase-Konsole > Projekteinstellungen > Deine Apps > Web-App > Konfiguration hier einfügen
 export const firebaseConfig = {
-  apiKey: "HIER_EINFUEGEN",
-  authDomain: "HIER_EINFUEGEN",
-  projectId: "HIER_EINFUEGEN",
-  appId: "HIER_EINFUEGEN"
+  apiKey: "AIzaSyD2xxe5EK1d6ZwKPA8twoSdxsle2-wJ7jM",
+  authDomain: "service-center-443f8.firebaseapp.com",
+  projectId: "service-center-443f8",
+  messagingSenderId: "170315743377",
+  appId: "1:170315743377:web:d5090347685b11d011ff30"
 };
 
 // 2) Die zwei Benutzer. Die E-Mail muss exakt so in Firebase > Authentication angelegt werden.
