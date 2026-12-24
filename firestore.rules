@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Nur diese zwei Konten dürfen lesen/schreiben. UIDs aus Authentication > Users kopieren.
+    function familie() {
+      return request.auth != null
+        && request.auth.uid in ['UID_VON_LEON', 'UID_VON_XHEMAJL'];
+    }
+    match /{document=**} {
+      allow read, write: if familie();
+    }
+  }
+}
