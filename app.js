@@ -3,9 +3,10 @@ import { users, autoLogoutMinutes } from "./config.js";
 import { esc, nl, dat, T, render as renderPrint, barSvg } from "./print.js";
 
 const $ = (s, r = document) => r.querySelector(s);
-const COLS = ["persons", "doctors", "appointments", "tasks", "notes", "files", "prints"];
+const COLS = ["persons", "doctors", "appointments", "tasks", "notes", "files", "prints", "doctorNotes"];
+const GUEST_COLS = ["appointments", "doctors"];
 const S = Object.fromEntries(COLS.map(c => [c, []]));
-let me = null, view = "home", sel = null, unsub = [], idle, q = "";
+let me = null, gast = false, access = {}, view = "home", sel = null, unsub = [], idle, q = "";
 
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const code = p => `${p}-${today().replace(/-/g, "").slice(2)}-${Array.from(crypto.getRandomValues(new Uint8Array(4)), x => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[x % 32]).join("")}`;
@@ -29,35 +30,82 @@ function toast(m) { const d = document.createElement("div"); d.textContent = m; 
 const fail = e => { console.error(e); toast("Fehler: " + (e.code || e.message)); };
 
 /* ---------- Login ---------- */
-function loginView(i = null, pin = "", msg = "") {
-  const inner = i === null
-    ? `<h2>Familienakte</h2><div class="mut">Wer bist du?</div>${users.map((u, n) => `<button class="btn user" data-u="${n}">${esc(u.name)}</button>`).join("")}`
-    : `<h3>${esc(users[i].name)}</h3><div class="dots">${"•".repeat(pin.length) || '<span class="mut" style="font-size:14px;letter-spacing:0">PIN eingeben</span>'}</div>
-       <div class="mut" style="color:var(--red);height:22px">${msg}</div>
-       <div class="pad">${[1,2,3,4,5,6,7,8,9,"⌫",0,"OK"].map(k => `<button data-k="${k}">${k}</button>`).join("")}</div>
-       <p><button class="btn" data-back>Zurück</button></p>`;
-  $("#app").innerHTML = `${B.DEMO ? '<div class="demo">DEMO – nichts wird gespeichert. PIN: 123456</div>' : ""}<div class="login"><div class="card">${inner}</div></div>`;
+const shell = inner => `${B.DEMO ? '<div class="demo">DEMO – nichts wird gespeichert. PIN: 123456</div>' : ""}<div class="login"><div class="card"><img class="logo" src="logo.webp" alt="Avdija IT & Digitalservice">${inner}</div></div>`;
+function pinPad(title, sub, msg, pin, onKey) {
+  $("#app").innerHTML = shell(`<h3>${title}</h3><div class="mut">${sub}</div><div class="dots">${"•".repeat(pin.length)}</div>
+    <div class="mut err">${msg}</div>
+    <div class="pad">${[1,2,3,4,5,6,7,8,9,"⌫",0,"OK"].map(k => `<button data-k="${k}">${k}</button>`).join("")}</div>
+    <p><button class="btn" data-back>Zurück</button></p>`);
   const root = $("#app .card");
-  root.onclick = async e => {
+  root.onclick = e => {
+    e.stopPropagation();
     const b = e.target.closest("button"); if (!b) return;
-    if (b.dataset.u) return loginView(+b.dataset.u);
-    if ("back" in b.dataset) return loginView();
-    const k = b.dataset.k;
-    if (k === "⌫") return loginView(i, pin.slice(0, -1));
-    if (k !== "OK") return loginView(i, (pin + k).slice(0, 12));
-    if (pin.length < 6) return loginView(i, pin, "Mindestens 6 Ziffern");
-    root.onclick = null;
-    try { await B.login(i, pin); me = users[i].name; start(); }
-    catch (err) { console.error(err); loginView(i, "", err.code === "auth/too-many-requests" ? "Zu viele Versuche – später erneut" : "Anmeldung fehlgeschlagen"); }
+    if ("back" in b.dataset) return onKey(null);
+    onKey(b.dataset.k);
   };
+}
+const typed = (pin, k) => k === "⌫" ? pin.slice(0, -1) : (pin + k).slice(0, 12);
+function loginView(i = null, pin = "", msg = "") {
+  if (i === null) {
+    $("#app").innerHTML = shell(`<h2>Familienakte</h2><div class="mut">Wer bist du?</div>${users.map((u, n) => `<button class="btn user" data-u="${n}"><span class="ini">${esc(u.name[0])}</span>${esc(u.name)}</button>`).join("")}`);
+    $("#app .card").onclick = e => { const b = e.target.closest("[data-u]"); if (b) loginView(+b.dataset.u); };
+    return;
+  }
+  pinPad(esc(users[i].name), "PIN eingeben", msg, pin, async k => {
+    if (k === null) return loginView();
+    if (k !== "OK") return loginView(i, typed(pin, k));
+    if (pin.length < 6) return loginView(i, pin, "Mindestens 6 Ziffern");
+    $("#app .card").onclick = null;
+    try { await B.login(i, pin); me = users[i].name; gast = !!users[i].gast; gast ? startGuest(pin) : start(); }
+    catch (err) { console.error(err); loginView(i, "", err.code === "auth/too-many-requests" ? "Zu viele Versuche – später erneut" : "Anmeldung fehlgeschlagen"); }
+  });
+}
+function newPinView(oldPin, first = "", pin = "", msg = "") {
+  pinPad(first ? "PIN wiederholen" : "Eigene PIN festlegen", "6 bis 12 Ziffern", msg, pin, async k => {
+    if (k === null) return stop();
+    if (k !== "OK") return newPinView(oldPin, first, typed(pin, k));
+    if (pin.length < 6) return newPinView(oldPin, first, pin, "Mindestens 6 Ziffern");
+    if (!first) return pin === oldPin ? newPinView(oldPin, "", "", "Bitte eine andere PIN wählen") : newPinView(oldPin, pin);
+    if (pin !== first) return newPinView(oldPin, "", "", "PINs stimmen nicht überein");
+    $("#app .card").onclick = null;
+    try { await B.changePin(pin); await B.save("access", "agush", { pinChanged: true }); }
+    catch (err) { fail(err); stop(); }
+  });
+}
+// Gast: erst Sperre und PIN-Status prüfen, dann nur Termine und Ärzte laden
+function startGuest(pin) {
+  view = "appts"; sel = null; let loaded = false;
+  unsub = [];
+  unsub.push(B.watchDoc("access", "agush", a => {
+    if (a.locked) { stop(); return toast("Dein Zugang ist gesperrt"); }
+    if (!a.pinChanged) return loaded ? stop() : newPinView(pin);
+    if (loaded) return;
+    loaded = true;
+    unsub.push(...GUEST_COLS.map(c => B.watch(c, rows => { S[c] = rows; draw(); }, e => { stop(); fail(e); })));
+    draw();
+  }, e => { stop(); fail(e); }));
+  bump();
 }
 function start() {
   view = "home"; sel = null;
-  unsub = COLS.map(c => B.watch(c, rows => { S[c] = rows; draw(); }, fail));
+  unsub = COLS.map(c => B.watch(c, rows => { S[c] = rows; migrate(c); draw(); }, fail));
+  unsub.push(B.watchDoc("access", "agush", a => { access = a; draw(); }, fail));
   bump();
 }
+// Bestehende Daten für den Gast vorbereiten: Name in den Termin, Arztnotiz in eigene Sammlung
+const moving = new Set();
+function migrate(c) {
+  if (c === "appointments" || c === "persons") for (const a of S.appointments) {
+    const p = person(a.personId);
+    if (p && a.personName !== full(p)) B.save("appointments", a.id, { personName: full(p) }).catch(fail);
+  }
+  if (c === "doctors") for (const d of S.doctors) if (d.notiz && !moving.has(d.id)) {
+    moving.add(d.id);
+    B.save("doctorNotes", d.id, { notiz: d.notiz }).then(() => B.save("doctors", d.id, { notiz: "" })).catch(fail).finally(() => moving.delete(d.id));
+  }
+}
 async function stop() {
-  unsub.forEach(f => f()); unsub = []; clearTimeout(idle); me = null;
+  unsub.forEach(f => f()); unsub = []; clearTimeout(idle); me = null; gast = false; access = {};
   COLS.forEach(c => S[c] = []); $("#modal").innerHTML = $("#preview").innerHTML = "";
   await B.logout(); loginView();
 }
@@ -72,8 +120,8 @@ const card = (title, body, actions = "") => `<div class="card"><div class="bar">
 function apptRow(a) {
   const d = doctor(a.doctorId), late = a.status === "offen" && a.datum < today();
   return `<div class="row"><div><b>${dat(a.datum)} ${esc(a.zeit)}</b> <span class="tag ${late ? "red" : ""}">${late ? "überfällig" : esc(a.status)}</span><br>
-    ${esc(nameId(person(a.personId)))} · ${esc(d?.name || "ohne Arzt")}<br>${esc(a.anlass)}<div class="mut">${nl(a.bemerkung)} ${esc(a.code)}</div></div>
-    <div class="acts">${d && addr(d) ? navLinks(d) : ""}${a.status === "offen" ? btn("apptDone", "✓", a.id) : ""}${btn("appt", "Bearbeiten", a.id)}</div></div>`;
+    ${esc(gast ? a.personName || "" : nameId(person(a.personId)))} · ${esc(d?.name || "ohne Arzt")}<br>${esc(a.anlass)}<div class="mut">${nl(a.bemerkung)} ${gast ? "" : esc(a.code)}</div></div>
+    <div class="acts">${d && addr(d) ? navLinks(d) : ""}${gast ? "" : (a.status === "offen" ? btn("apptDone", "✓", a.id) : "") + btn("appt", "Bearbeiten", a.id)}</div></div>`;
 }
 function taskRow(t) {
   const late = !t.done && t.frist && t.frist < today(), soon = !t.done && !late && t.frist && (new Date(t.frist) - new Date(today())) / 864e5 <= 7;
@@ -95,9 +143,11 @@ const printButtons = pid => `${btn("print", "🇽🇰 Termine (Albanisch)", "app
 const VIEWS = {
   home: () => {
     const e = expiry();
+    const lock = card("Zugang Agush Avdija", `<div class="mut">Darf nur Termine und Ärzte ansehen.</div><p><span class="tag ${access.locked ? "red" : ""}">${access.locked ? "gesperrt" : "aktiv"}</span> <span class="mut">${access.pinChanged ? "eigene PIN gesetzt" : "muss PIN noch ändern"}</span></p>`,
+      btn("lock", access.locked ? "Entsperren" : "Sperren", "", access.locked ? "pri" : "del") + btn("pinReset", "Neue PIN verlangen"));
     return `${e ? card("⚠ Ausweise & Pässe", e) : ""}<div class="grid">
       ${card("Nächste Termine", S.appointments.filter(a => a.status === "offen").sort(byDate).slice(0, 6).map(apptRow).join(""), btn("appt", "+ Termin", "", "pri"))}
-      ${card("Offene Aufgaben", S.tasks.filter(t => !t.done).sort(byDue).slice(0, 6).map(taskRow).join(""), btn("task", "+ Aufgabe", "", "pri"))}</div>`;
+      ${card("Offene Aufgaben", S.tasks.filter(t => !t.done).sort(byDue).slice(0, 6).map(taskRow).join(""), btn("task", "+ Aufgabe", "", "pri"))}</div>${lock}`;
   },
   persons: () => {
     const p = sel && person(sel);
@@ -113,14 +163,14 @@ const VIEWS = {
       ${card("Hochgeladene Dokumente", files, btn("upload", "+ Hochladen", p.id, "pri"))}
       ${card("Erstellte Ausdrucke", prints, printButtons(p.id))}`;
   },
-  appts: () => `<div class="bar"><h2>Termine</h2>${btn("appt", "+ Termin", "", "pri")}</div>
+  appts: () => gast ? `<h2>Termine</h2>${card("Alle Termine", [...S.appointments].sort(byDate).map(apptRow).join(""))}` : `<div class="bar"><h2>Termine</h2>${btn("appt", "+ Termin", "", "pri")}</div>
     ${S.persons.map(p => card(esc(nameId(p)), S.appointments.filter(a => a.personId === p.id).sort(byDate).map(apptRow).join(""), printButtons(p.id))).join("") || '<div class="mut">Lege zuerst eine Person an.</div>'}`,
   tasks: () => `<div class="bar"><h2>Aufgaben</h2><div class="acts">${btn("print", "Alle offenen drucken (DE)", "tasks|de|")}${btn("task", "+ Aufgabe", "", "pri")}</div></div>
     ${card("Offen", S.tasks.filter(t => !t.done).sort(byDue).map(taskRow).join(""))}${card("Erledigt", S.tasks.filter(t => t.done).sort(byDue).map(taskRow).join(""))}`,
-  doctors: () => `<div class="bar"><h2>Ärzte</h2><div class="acts">${btn("print", "Liste DE", "docs|de|")}${btn("print", "Liste SQ", "docs|sq|")}${btn("doctor", "+ Arzt", "", "pri")}</div></div>
+  doctors: () => `<div class="bar"><h2>Ärzte</h2>${gast ? "" : `<div class="acts">${btn("print", "Liste DE", "docs|de|")}${btn("print", "Liste SQ", "docs|sq|")}${btn("doctor", "+ Arzt", "", "pri")}</div>`}</div>
     <div class="grid">${[...S.doctors].sort((a, b) => a.name.localeCompare(b.name)).map(d => `<div class="card"><h3>${esc(d.name)}</h3><div class="mut">${esc(d.fach)}</div><p>${esc(addr(d))}</p>
     ${d.telefon ? `📞 <a href="tel:${esc(d.telefon.replace(/[^\d+]/g, ""))}">${esc(d.telefon)}</a><br>` : ""}${d.fax ? `📠 ${esc(d.fax)}<br>` : ""}${d.email ? `✉ <a href="mailto:${esc(d.email)}">${esc(d.email)}</a><br>` : ""}
-    <div class="mut">${nl(d.zeiten)}</div><div class="mut">${nl(d.notiz)}</div><div class="acts" style="margin-top:10px">${addr(d) ? navLinks(d) : ""}${btn("doctor", "Bearbeiten", d.id)}</div></div>`).join("")}</div>`,
+    <div class="mut">${nl(d.zeiten)}</div><div class="mut">${gast ? "" : nl(S.doctorNotes.find(n => n.id === d.id)?.notiz)}</div><div class="acts" style="margin-top:10px">${addr(d) ? navLinks(d) : ""}${gast ? "" : btn("doctor", "Bearbeiten", d.id)}</div></div>`).join("")}</div>`,
   notes: () => `<div class="bar"><h2>Interner Bereich</h2>${btn("note", "+ Notiz", "", "pri")}</div>
     ${[...S.notes].sort((a, b) => b.ts - a.ts).map(n => `<div class="card"><div class="bar"><h3>${esc(n.titel)}</h3>${btn("note", "Bearbeiten", n.id)}</div><div>${nl(n.text)}</div><div class="mut">${esc(n.von)} · ${new Date(n.ts).toLocaleString("de-DE")}</div></div>`).join("") || '<div class="mut">Noch keine Notizen.</div>'}`,
   archive: () => `<h2>Archiv & Suche</h2><div class="card"><label>Barcode-Nummer, Name, Arzt oder Stichwort (USB-/Bluetooth-Scanner geht auch)</label><input id="search" value="${esc(q)}" autocomplete="off"><div id="results">${results()}</div></div>
@@ -142,10 +192,10 @@ function results() {
 }
 
 function draw() {
-  if (!me) return;
+  if (!me || (gast && unsub.length < 3)) return;
   const y = scrollY, focus = document.activeElement?.id === "search";
   $("#app").innerHTML = `${B.DEMO ? '<div class="demo">DEMO – Daten verschwinden beim Neuladen</div>' : ""}<header><b>FAMILIENAKTE</b><div class="acts"><span>${esc(me)}</span>${btn("logout", "Abmelden")}</div></header>
-    <nav>${TABS.map(([k, l]) => `<button data-tab="${k}" class="${view === k ? "on" : ""}">${l}</button>`).join("")}</nav><main>${VIEWS[view]()}</main>`;
+    <nav>${TABS.filter(([k]) => !gast || k === "appts" || k === "doctors").map(([k, l]) => `<button data-tab="${k}" class="${view === k ? "on" : ""}">${l}</button>`).join("")}</nav><main>${VIEWS[gast && view !== "doctors" ? "appts" : view]()}</main>`;
   if (focus) { const i = $("#search"); i.focus(); i.setSelectionRange(q.length, q.length); }
   scrollTo(0, y);
 }
@@ -203,7 +253,7 @@ function editAppt(arg) {
     ["datum", "Datum", "date"], ["zeit", "Uhrzeit", "time"], ["status", "Status", "select", [["offen", "offen"], ["erledigt", "erledigt"], ["abgesagt", "abgesagt"]]]];
   const extra = field(["anlass", "Anlass (Deutsch)"], old.anlass) + field(["anlassSq", "Anlass (Albanisch)"], old.anlassSq) + chips("anlass")
     + field(["bemerkung", "Bemerkungen (Deutsch)", "area"], old.bemerkung) + field(["bemerkungSq", "Bemerkungen (Albanisch)", "area"], old.bemerkungSq) + chips("bemerkung");
-  form(id ? "Termin bearbeiten" : "Neuer Termin", fields, old, d => B.save("appointments", id || B.newId("appointments"), { ...d, code: old.code || code("TE") }), id && (() => B.remove("appointments", id)), extra);
+  form(id ? "Termin bearbeiten" : "Neuer Termin", fields, old, d => B.save("appointments", id || B.newId("appointments"), { ...d, personName: full(person(d.personId)), code: old.code || code("TE") }), id && (() => B.remove("appointments", id)), extra);
 }
 function editTask(arg) {
   const [id, pid] = arg.split("|"), old = S.tasks.find(x => x.id === id) || { personId: pid || "" };
@@ -323,7 +373,15 @@ async function restore(file) {
 const ACT = {
   logout: stop, back: () => { sel = null; draw(); }, open: id => { sel = id; view = "persons"; draw(); scrollTo(0, 0); },
   person: editPerson, appt: editAppt, task: editTask,
-  doctor: id => editSimple("doctors", DOCTOR, id, "Arzt"),
+  doctor: id => {
+    const old = { ...doctor(id), notiz: S.doctorNotes.find(n => n.id === id)?.notiz || "" };
+    form("Arzt", DOCTOR, old, async ({ notiz, ...d }) => {
+      const nid = id || B.newId("doctors");
+      await B.save("doctors", nid, d); await B.save("doctorNotes", nid, { notiz });
+    }, id && (async () => { await B.remove("doctorNotes", id); await B.remove("doctors", id); }));
+  },
+  lock: () => B.save("access", "agush", { locked: !access.locked }),
+  pinReset: () => B.save("access", "agush", { pinChanged: false }),
   note: id => editSimple("notes", [["titel", "Titel"], ["text", "Notiz", "area"]], id, "Interne Notiz", { von: me, ts: Date.now() }),
   apptDone: id => B.save("appointments", id, { status: "erledigt" }),
   taskToggle: id => B.save("tasks", id, { done: !S.tasks.find(t => t.id === id).done }),
@@ -344,11 +402,11 @@ $("#app").addEventListener("click", async e => {
   const tab = e.target.closest("[data-tab]");
   if (tab) { view = tab.dataset.tab; sel = null; draw(); return; }
   const b = e.target.closest("[data-act]");
-  if (b) try { await ACT[b.dataset.act](b.dataset.id); } catch (err) { fail(err); }
+  if (b && (!gast || b.dataset.act === "logout")) try { await ACT[b.dataset.act](b.dataset.id); } catch (err) { fail(err); }
 });
 $("#app").addEventListener("input", e => { if (e.target.id === "search") { q = e.target.value; $("#results").innerHTML = results(); } });
 $("#app").addEventListener("change", async e => {
-  const t = e.target, f = t.files?.[0]; if (!f) return;
+  const t = e.target, f = t.files?.[0]; if (!f || gast) return;
   try {
     if (t.dataset.photo) await B.save("persons", t.dataset.photo, { foto: await shrink(f, 500, .82) });
     if ("restore" in t.dataset) await restore(f);

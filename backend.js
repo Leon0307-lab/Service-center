@@ -21,6 +21,13 @@ export async function login(i, pin) {
   if (DEMO) { if (pin !== "123456") throw new Error("pin"); return; }
   await au.signInWithEmailAndPassword(auth, users[i].email, pin);
 }
+export async function changePin(pin) {
+  if (!DEMO) await au.updatePassword(auth.currentUser, pin);
+}
+export function watchDoc(c, id, cb, onErr) {
+  if (DEMO) { const f = () => cb(col(c).get(id) || {}); (subs[c] ||= []).push(f); f(); return () => subs[c] = subs[c].filter(x => x !== f); }
+  return fs.onSnapshot(fs.doc(db, c, id), s => cb(s.data() || {}), onErr);
+}
 export async function logout() { if (!DEMO) await au.signOut(auth); }
 
 export function watch(c, cb, onErr) {

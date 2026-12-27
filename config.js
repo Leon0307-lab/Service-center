@@ -8,11 +8,13 @@ export const firebaseConfig = {
   appId: "1:170315743377:web:d5090347685b11d011ff30"
 };
 
-// 2) Die zwei Benutzer. Die E-Mail muss exakt so in Firebase > Authentication angelegt werden.
+// 2) Die Benutzer. Die E-Mail muss exakt so in Firebase > Authentication angelegt werden.
 //    Die PIN ist das Passwort dort (min. 6, empfohlen 8 Ziffern). Die PIN steht NICHT im Code.
 export const users = [
   { name: "Leon Avdija",    email: "leon@familie.intern" },
-  { name: "Xhemajl Avdija", email: "xhemajl@familie.intern" }
+  { name: "Xhemajl Avdija", email: "xhemajl@familie.intern" },
+  // Nur lesen: Termine + Ärzte. Die Einmal-PIN wird in Firebase angelegt, NICHT hier.
+  { name: "Agush Avdija",   email: "agush@familie.intern", gast: true }
 ];
 
 export const autoLogoutMinutes = 10;

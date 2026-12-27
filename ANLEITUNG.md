@@ -12,9 +12,16 @@
    eintragen, Veröffentlichen.
 7. Projekteinstellungen > Deine Apps > Web (</>) > App registrieren > Werte in config.js eintragen.
 
+## Gast Agush (nur Termine + Ärzte)
+1. Authentication > Users > Nutzer hinzufügen: agush@familie.intern, Passwort = Einmal-PIN.
+2. firestore.rules neu veröffentlichen (keine UIDs mehr nötig).
+3. Einmal als Leon oder Xhemajl anmelden, BEVOR Agush sich anmeldet.
+4. Sperren: Übersicht > "Zugang Agush Avdija".
+PIN vergessen: Nutzer in Firebase löschen, neu anlegen, in der App "Neue PIN verlangen".
+
 ## B) GitHub Pages
 1. Neues Repository (bei GitHub Free muss es für Pages öffentlich sein).
-2. Hochladen: index.html, style.css, app.js, backend.js, print.js, config.js
+2. Hochladen: index.html, style.css, logo.webp, app.js, backend.js, print.js, config.js
 3. Settings > Pages > Branch "main" / root > Save.
 4. Firebase > Authentication > Einstellungen > Autorisierte Domains: DEINNAME.github.io hinzufügen.
 

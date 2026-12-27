@@ -1,13 +1,23 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Nur diese zwei Konten dürfen lesen/schreiben. UIDs aus Authentication > Users kopieren.
-    function familie() {
-      return request.auth != null
-        && request.auth.uid in ['UID_VON_LEON', 'UID_VON_XHEMAJL'];
-    }
-    match /{document=**} {
-      allow read, write: if familie();
+    // Registrierung in Authentication MUSS abgeschaltet sein.
+    function mail(m) { return request.auth != null && request.auth.token.email == m; }
+    function familie() { return mail('leon@familie.intern') || mail('xhemajl@familie.intern'); }
+    function gast() { return mail('agush@familie.intern'); }
+    function zugang() { return get(/databases/$(database)/documents/access/agush).data; }
+    function gastFrei() { return gast() && zugang().get('locked', false) == false && zugang().get('pinChanged', false) == true; }
+
+    match /{document=**} { allow read, write: if familie(); }
+    match /appointments/{id} { allow read: if gastFrei(); }
+    match /doctors/{id} { allow read: if gastFrei(); }
+    match /access/agush {
+      allow get: if gast();
+      // Gast darf nur "PIN geändert" bestätigen
+      allow update: if gast() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinChanged'])
+                    && request.resource.data.pinChanged == true;
+      allow create: if gast() && request.resource.data.keys().hasOnly(['pinChanged'])
+                    && request.resource.data.pinChanged == true;
     }
   }
 }
